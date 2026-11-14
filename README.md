@@ -28,6 +28,7 @@ home/
     machine/                   typed options for per-machine hardware values
     i3/ picom/ rofi/ dunst/    Ubuntu session config, each with its own assets
     aerospace/                 the i3 stand-in on macOS
+    iterm2/                    iTerm2 Solarized Dark profile on macOS
   profiles/                    linux-desktop, darwin-desktop, server
   users/bjorn/                 laptop.nix, mac.nix, server.nix
 hosts/mac.nix                  nix-darwin: macOS defaults, Homebrew casks
@@ -234,6 +235,13 @@ in `flake.nix` to `x86_64-darwin` on an Intel Mac.
 There is no i3 on macOS; `home/modules/aerospace` configures AeroSpace, which
 tiles similarly and needs no SIP changes. Keybindings mirror the i3 ones where
 macOS allows it (Alt substitutes for i3's Mod4, which macOS reserves).
+
+iTerm2 is the terminal on macOS. The containerised Claude has no `pbcopy`, so
+its copy command depends on OSC 52, which Terminal.app does not support.
+`home/modules/iterm2` installs a Solarized Dark Dynamic Profile and
+`hosts/mac.nix` makes it the default. Change the profile in the module, since
+edits made in iTerm2's settings do not persist. Quit iTerm2 before running
+`darwin-rebuild`, because it overwrites its preferences when it exits.
 
 ## Servers
 

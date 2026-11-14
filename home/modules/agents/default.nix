@@ -10,6 +10,30 @@
 let
   cfg = config.my.agents;
 
+  # Build contexts for the agent container images. These are nix store paths,
+  # so their hashes change automatically whenever any file in the directory
+  # changes — used as rebuild triggers in the activation script below.
+  claudeDockerContext = ../../../containers/claude;
+
+  # Shared pre-run step for the Claude wrappers. A bare `claude` resumes the
+  # current project's last conversation with --continue, which lets Claude
+  # pick the session itself. --continue fails when the project has no history
+  # yet, so it is only added when the project's session directory holds a
+  # transcript. The directory name mirrors Claude's encoding of the project
+  # path: every non-alphanumeric character becomes "-". If the encoding ever
+  # drifts, the check misses and a fresh session starts, which is harmless.
+  # mkdir keeps Docker from creating the bind-mount source as root.
+  claudeSetup = ''
+    mkdir -p "$HOME/.claude"
+    if [ "$#" -eq 0 ]; then
+      _proj="$HOME/.claude/projects/$(printf '%s' "$PWD" | sed 's/[^a-zA-Z0-9]/-/g')"
+      for _f in "$_proj"/*.jsonl; do
+        [ -e "$_f" ] && extra="--continue"
+        break
+      done
+    fi
+  '';
+
   # The rules in ./rules are tool-agnostic prose: how to write comments, how to
   # format text, which git commands are allowed. Each agent below adapts them
   # to its own layout, so the content is written once.
@@ -360,11 +384,8 @@ in
 
       containerUser = lib.mkOption {
         type = lib.types.str;
-        default = "node";
-        description = ''
-          The Claude image runs as a different user than the Kiro image, so its
-          config mounts need their own home path.
-        '';
+        default = "user";
+        description = "Username inside the Claude image (uid 1000, matches host user).";
       };
     };
   };
@@ -395,12 +416,12 @@ in
           configMounts = ''
             -v kiro-config:/home/${cfg.containerUser}/.local/share/ \
             -v "$HOME/.kiro/sessions:/home/${cfg.containerUser}/.kiro/sessions" \
-            -v ${rulesDir}:/home/${cfg.containerUser}/.kiro/steering:ro \
-            -v ${skillsDir}:/home/${cfg.containerUser}/.kiro/skills:ro \
-            -v ${kiroAgent}:/home/${cfg.containerUser}/.kiro/agents/default.json:ro \
+            -v "$HOME/.kiro/steering":/home/${cfg.containerUser}/.kiro/steering:ro \
+            -v "$HOME/.kiro/skills":/home/${cfg.containerUser}/.kiro/skills:ro \
+            -v "$HOME/.kiro/agents/default.json":/home/${cfg.containerUser}/.kiro/agents/default.json:ro \
           '';
           dockerArgs =
-            kubeMounts cfg.containerUser "ro" + ''-e GH_TOKEN="$GH_VALKEY_OPERATOR_READONLY_TOKEN"'';
+            kubeMounts cfg.containerUser "ro" + ''-e GH_TOKEN="''${GH_VALKEY_OPERATOR_READONLY_TOKEN:-}"'';
           command = "chat --agent default";
           resumeExtra = "--resume";
           # Docker creates a missing bind-mount source as root, which the
@@ -422,15 +443,15 @@ in
           configMounts = ''
             -v kiro-config:/home/${cfg.containerUser}/.local/share/ \
             -v "$HOME/.kiro/sessions:/home/${cfg.containerUser}/.kiro/sessions" \
-            -v ${rulesDir}:/home/${cfg.containerUser}/.kiro/steering:ro \
-            -v ${skillsDir}:/home/${cfg.containerUser}/.kiro/skills:ro \
-            -v ${kiroAgent}:/home/${cfg.containerUser}/.kiro/agents/default.json:ro \
+            -v "$HOME/.kiro/steering":/home/${cfg.containerUser}/.kiro/steering:ro \
+            -v "$HOME/.kiro/skills":/home/${cfg.containerUser}/.kiro/skills:ro \
+            -v "$HOME/.kiro/agents/default.json":/home/${cfg.containerUser}/.kiro/agents/default.json:ro \
           '';
           dockerArgs =
             kubeMounts cfg.containerUser "rw"
             + socketMount
             + ''
-              -e GH_TOKEN="$GH_VALKEY_OPERATOR_READONLY_TOKEN" \
+              -e GH_TOKEN="''${GH_VALKEY_OPERATOR_READONLY_TOKEN:-}" \
             '';
           command = "chat --agent default";
           resumeExtra = "--resume";
@@ -442,47 +463,121 @@ in
       ++ lib.optionals cfg.claude.enable [
         # Everyday Claude: project directory plus cluster access, so a PR can be
         # deployed to the host's kind cluster and inspected over the API.
+        #
+        # CLAUDE_CONFIG_DIR points at the mounted directory because Claude
+        # otherwise keeps its main state file at ~/.claude.json, beside the
+        # mount rather than inside it, and it was lost with each --rm
+        # container (onboarding and theme prompts on every start). Mounting
+        # that one file instead breaks on Claude's write-then-rename save.
+        #
+        # Session history lives in $HOME/.claude/projects on the host (bind-
+        # mounted, same pattern as kiro's sessions), along with auth and
+        # settings. Per-project history is keyed to the real project path via
+        # baseMounts, so a host-run Claude sees the same sessions as the
+        # containerised one.
+        #
+        # A bare `claude` adds --continue (see claudeSetup). Any explicit
+        # argument suppresses it.
         (mkWrapper {
           name = "claude";
           image = cfg.claude.image;
           configMounts = ''
-            -v claude-config:/home/${cfg.claude.containerUser}/.claude \
-            -v ${claudeContext}:/home/${cfg.claude.containerUser}/.claude/CLAUDE.md:ro \
-            -v ${skillsDir}:/home/${cfg.claude.containerUser}/.claude/skills:ro \
+            -v "$HOME/.claude:/home/${cfg.claude.containerUser}/.claude" \
+            -e CLAUDE_CONFIG_DIR=/home/${cfg.claude.containerUser}/.claude \
           '';
-          dockerArgs = kubeMounts cfg.claude.containerUser "ro";
+          dockerArgs = kubeMounts cfg.claude.containerUser "ro" + ''-e GH_TOKEN="''${GH_VALKEY_OPERATOR_READONLY_TOKEN:-}"'';
+          setup = claudeSetup;
         })
 
-        # Fault injection needs the host Docker socket, because crictl and
-        # nsenter have to run inside the kind node container. The socket is
-        # equivalent to root on the host: anything holding it can start a
-        # privileged container that mounts /. Hence a separate command, so the
-        # grant is visible at the call site rather than applying to all agent
-        # work.
+        # Fault injection: same as claude but with the host Docker socket.
         (mkWrapper {
           name = "claude-fi";
           image = cfg.claude.image;
           configMounts = ''
-            -v claude-config:/home/${cfg.claude.containerUser}/.claude \
-            -v ${claudeContext}:/home/${cfg.claude.containerUser}/.claude/CLAUDE.md:ro \
-            -v ${skillsDir}:/home/${cfg.claude.containerUser}/.claude/skills:ro \
+            -v "$HOME/.claude:/home/${cfg.claude.containerUser}/.claude" \
+            -e CLAUDE_CONFIG_DIR=/home/${cfg.claude.containerUser}/.claude \
           '';
-          dockerArgs = kubeMounts cfg.claude.containerUser "rw" + socketMount;
+          dockerArgs = kubeMounts cfg.claude.containerUser "rw" + socketMount + ''-e GH_TOKEN="''${GH_VALKEY_OPERATOR_READONLY_TOKEN:-}"'';
+          setup = claudeSetup;
         })
       ];
 
     # The same rules the containers get, for agents running directly on the
     # host. Writable paths are left alone: Kiro rewrites settings/cli.json
     # itself, and a store symlink there would make it fail.
+    #
+    # Single files use home.file with .text so home-manager writes the content
+    # directly rather than creating a symlink back into /nix/store. Docker
+    # Desktop on Mac cannot bind-mount through store symlinks (the store is on
+    # a separate APFS volume that Docker does not share), so real files are
+    # required for the wrapper mounts to work.
+    #
+    # Directories cannot use .text, so home.activation copies them with cp -rL,
+    # which also dereferences any store-internal symlinks.
     home.file =
       lib.optionalAttrs cfg.kiro.enable {
-        ".kiro/steering".source = rulesDir;
-        ".kiro/skills".source = skillsDir;
-        ".kiro/agents/default.json".source = kiroAgent;
+        ".kiro/agents/default.json".text = builtins.readFile "${kiroAgent}";
       }
       // lib.optionalAttrs cfg.claude.enable {
-        ".claude/CLAUDE.md".source = claudeContext;
-        ".claude/skills".source = skillsDir;
+        ".claude/CLAUDE.md".text = builtins.readFile "${claudeContext}";
       };
+
+    home.activation.buildAgentImages = lib.hm.dag.entryAfter [ "writeBoundary" ] (
+      lib.optionalString cfg.claude.enable ''
+        _ctx="${claudeDockerContext}"
+        _stamp="$HOME/.cache/claude-image-build"
+        if [ "$(cat "$_stamp" 2>/dev/null)" != "$_ctx" ]; then
+          echo "building ${cfg.claude.image} (context changed)..." >&2
+          PATH="/usr/local/bin:$PATH" ${pkgs.docker}/bin/docker build -t ${cfg.claude.image} "$_ctx"
+          mkdir -p "$HOME/.cache"
+          echo "$_ctx" > "$_stamp"
+        fi
+      ''
+    );
+
+    home.activation.copyAgentDirectories = lib.hm.dag.entryAfter [ "writeBoundary" ] (
+      lib.optionalString cfg.kiro.enable ''
+        _conflicts=()
+        while IFS= read -r -d "" _src; do
+          _rel="''${_src#${rulesDir}/}"
+          _dst="$HOME/.kiro/steering/$_rel"
+          if [ -f "$_dst" ] && ! cmp -s "$_src" "$_dst"; then _conflicts+=("steering/$_rel"); fi
+        done < <(find ${rulesDir} -type f -print0)
+        while IFS= read -r -d "" _src; do
+          _rel="''${_src#${skillsDir}/}"
+          _dst="$HOME/.kiro/skills/$_rel"
+          if [ -f "$_dst" ] && ! cmp -s "$_src" "$_dst"; then _conflicts+=("skills/$_rel"); fi
+        done < <(find ${skillsDir} -type f -print0)
+        if [ ''${#_conflicts[@]} -gt 0 ]; then
+          echo "error: local modifications in ~/.kiro differ from the nix flake:" >&2
+          printf '  %s\n' "''${_conflicts[@]}" >&2
+          echo "Move edits to the flake (home/modules/agents) or to your project's .kiro/skills, then rebuild." >&2
+          exit 1
+        fi
+        run mkdir -p "$HOME/.kiro/steering"
+        run cp -rLf ${rulesDir}/. "$HOME/.kiro/steering/"
+        run chmod -R u+w "$HOME/.kiro/steering"
+        run mkdir -p "$HOME/.kiro/skills"
+        run cp -rLf ${skillsDir}/. "$HOME/.kiro/skills/"
+        run chmod -R u+w "$HOME/.kiro/skills"
+      ''
+      + lib.optionalString cfg.claude.enable ''
+        _conflicts=()
+        while IFS= read -r -d "" _src; do
+          _rel="''${_src#${skillsDir}/}"
+          _dst="$HOME/.claude/skills/$_rel"
+          if [ -f "$_dst" ] && ! cmp -s "$_src" "$_dst"; then _conflicts+=("$_rel"); fi
+        done < <(find ${skillsDir} -type f -print0)
+        if [ ''${#_conflicts[@]} -gt 0 ]; then
+          echo "error: local modifications in ~/.claude/skills differ from the nix flake:" >&2
+          printf '  %s\n' "''${_conflicts[@]}" >&2
+          echo "Move edits to the flake (home/modules/agents) or to your project's .claude/skills, then rebuild." >&2
+          exit 1
+        fi
+        run mkdir -p "$HOME/.claude/skills"
+        run cp -rLf ${skillsDir}/. "$HOME/.claude/skills/"
+        run chmod -R u+w "$HOME/.claude/skills"
+      ''
+    );
   };
 }

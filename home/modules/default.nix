@@ -8,6 +8,7 @@
     ./agents
     ./dunst
     ./i3
+    ./iterm2
     ./machine
     ./picom
     ./rofi

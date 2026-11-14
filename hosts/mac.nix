@@ -31,6 +31,13 @@
       AppleShowAllExtensions = true;
       ShowPathbar = true;
     };
+    CustomUserPreferences."com.googlecode.iterm2" = {
+      # Lets OSC 52 reach the clipboard. The containerised Claude has no
+      # pbcopy, so this is the only route its copy command has to the mac.
+      AllowClipboardAccess = true;
+      # Must match the Guid in home/modules/iterm2.
+      "Default Bookmark Guid" = "8f4a1c52-6d3e-4b7a-9e21-5c0d7f3a1b64";
+    };
   };
 
   # Casks are apps that must self-update or integrate with macOS in ways a
@@ -47,6 +54,9 @@
       "slack"
       "microsoft-teams"
       "emacs-app"
+      "iterm2"
+      # Normal Font in home/modules/iterm2.
+      "font-jetbrains-mono-nerd-font"
       "nikitabobko/tap/aerospace"
     ];
   };

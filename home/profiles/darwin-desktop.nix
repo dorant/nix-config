@@ -11,6 +11,8 @@
   # hosts/mac.nix.
   my.aerospace.enable = true;
 
+  my.iterm2.enable = true;
+
   # Claude only on the mac; Kiro is not run here (kiro.enable left off).
   my.agents = {
     enable = true;
