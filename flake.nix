@@ -28,6 +28,15 @@
       url = "github:mattpocock/skills";
       flake = false;
     };
+
+    # obra/superpowers: a larger skills framework laid out as skills/<name>/
+    # SKILL.md. Consumed as a plain source tree like the mattpocock skills; the
+    # agents module copies a named subset. Pinned here, updated with
+    # `nix flake update`.
+    superpowers = {
+      url = "github:obra/superpowers";
+      flake = false;
+    };
   };
 
   outputs =
@@ -38,6 +47,7 @@
       nix-darwin,
       treefmt-nix,
       mattpocock-skills,
+      superpowers,
       ...
     }:
     let
@@ -94,7 +104,7 @@
       homeConfigurations = {
         ${username} = home-manager.lib.homeManagerConfiguration {
           pkgs = pkgsFor.${linuxSystem};
-          extraSpecialArgs = { inherit username mattpocock-skills; };
+          extraSpecialArgs = { inherit username mattpocock-skills superpowers; };
           modules = [ ./home/users/bjorn/laptop.nix ];
         };
 
@@ -103,7 +113,7 @@
         #   nix run home-manager/release-26.05 -- switch --flake .#stack
         stack = home-manager.lib.homeManagerConfiguration {
           pkgs = pkgsFor.${linuxSystem};
-          extraSpecialArgs = { inherit username mattpocock-skills; };
+          extraSpecialArgs = { inherit username mattpocock-skills superpowers; };
           modules = [ ./home/users/bjorn/server.nix ];
         };
       };
@@ -122,7 +132,7 @@
               useUserPackages = true;
               backupFileExtension = "before-nix-darwin";
               # home/common takes username as a module argument.
-              extraSpecialArgs = { inherit username mattpocock-skills; };
+              extraSpecialArgs = { inherit username mattpocock-skills superpowers; };
               users.${username}.imports = [ ./home/users/bjorn/mac.nix ];
             };
           }

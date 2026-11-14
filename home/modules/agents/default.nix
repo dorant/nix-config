@@ -3,6 +3,7 @@
   pkgs,
   lib,
   mattpocock-skills,
+  superpowers,
   ...
 }:
 
@@ -36,12 +37,31 @@ let
     "wait-what"
     "writing-for-agents"
   ];
+  # obra/superpowers lays its skills out under skills/<name>/SKILL.md. A named
+  # subset is copied rather than the whole tree, which also carries platform
+  # plugins and a meta-skill this setup does not use. Names here must match
+  # directory names under the input's skills/.
+  superpowersSkills = [
+    "brainstorming"
+    "writing-plans"
+    "executing-plans"
+    "verification-before-completion"
+    "test-driven-development"
+    "systematic-debugging"
+    "requesting-code-review"
+    "receiving-code-review"
+    "using-git-worktrees"
+  ];
   skillsDir = pkgs.runCommand "agent-skills" { } ''
     mkdir -p $out
     ${lib.concatMapStringsSep "\n" (name: ''
       cp -rL ${mattpocock-skills}/skills/productivity/${name} $out/${name}
       chmod -R u+w $out/${name}
     '') mattpocockSkills}
+    ${lib.concatMapStringsSep "\n" (name: ''
+      cp -rL ${superpowers}/skills/${name} $out/${name}
+      chmod -R u+w $out/${name}
+    '') superpowersSkills}
   '';
 
   # Claude reads one context file rather than a directory, so the rules are
