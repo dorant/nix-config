@@ -324,24 +324,29 @@ let
 
         ${setup}
 
-        # A git worktree's .git is a file pointing at the main clone's
-        # .git/worktrees/<name>, which lives outside $PWD and so is not covered
-        # by the $PWD mount. Without it the worktree's gitdir pointer dangles
-        # inside the container and git operations fail. Mount the common git
-        # dir read-only at its real path so the pointer resolves. Empty for a
-        # normal clone, where .git is a directory inside $PWD already.
-        worktree_mount=()
+        # The shared git directory is mounted read-only at its real path, with
+        # only its worktrees/ subdirectory writable. A linked worktree's .git
+        # file points into that directory, which lies outside $PWD, so the
+        # pointer must resolve inside the container. `git worktree add` records
+        # the new checkout under worktrees/. Objects, refs, config and hooks
+        # stay read-only, so the container cannot commit, move a branch or
+        # install a hook. For a normal clone these mounts are layered over the
+        # writable $PWD mount; Docker applies nested mounts parent first.
+        git_mounts=()
         if common_git=$(git -C "$PWD" rev-parse --git-common-dir 2>/dev/null); then
           common_git=$(realpath "$common_git")
-          case "$common_git" in
-            "$PWD"/*) ;;  # already inside the mounted working directory
-            *) worktree_mount=(-v "$common_git:$common_git:ro") ;;
-          esac
+          # Docker creates a missing bind-mount source as root, which the
+          # uid-1000 container user then cannot write to.
+          mkdir -p "$common_git/worktrees"
+          git_mounts=(
+            -v "$common_git:$common_git:ro"
+            -v "$common_git/worktrees:$common_git/worktrees"
+          )
         fi
 
         exec docker run -it --rm \
           ${hardening} ${baseMounts} ${configMounts} ${dockerArgs} \
-          "''${worktree_mount[@]}" \
+          "''${git_mounts[@]}" \
           ${image} ${command} ''${extra:+$extra} "$@"
       '';
     };
@@ -402,7 +407,7 @@ in
         # sessions.
         #
         # `chat --agent default` is appended to the image's ENTRYPOINT
-        # (`kiro-cli --classic`). --agent selects the mounted default.json rather
+        # (`kiro-cli --v3`). --agent selects the mounted default.json rather
         # than relying on chat.defaultAgent in cli.json, which Kiro owns.
         #
         # A bare `kiro-cli` adds --resume, continuing the current project's last
@@ -485,7 +490,9 @@ in
             -v "$HOME/.claude:/home/${cfg.claude.containerUser}/.claude" \
             -e CLAUDE_CONFIG_DIR=/home/${cfg.claude.containerUser}/.claude \
           '';
-          dockerArgs = kubeMounts cfg.claude.containerUser "ro" + ''-e GH_TOKEN="''${GH_VALKEY_OPERATOR_READONLY_TOKEN:-}"'';
+          dockerArgs =
+            kubeMounts cfg.claude.containerUser "ro"
+            + ''-e GH_TOKEN="''${GH_VALKEY_OPERATOR_READONLY_TOKEN:-}"'';
           setup = claudeSetup;
         })
 
@@ -497,7 +504,10 @@ in
             -v "$HOME/.claude:/home/${cfg.claude.containerUser}/.claude" \
             -e CLAUDE_CONFIG_DIR=/home/${cfg.claude.containerUser}/.claude \
           '';
-          dockerArgs = kubeMounts cfg.claude.containerUser "rw" + socketMount + ''-e GH_TOKEN="''${GH_VALKEY_OPERATOR_READONLY_TOKEN:-}"'';
+          dockerArgs =
+            kubeMounts cfg.claude.containerUser "rw"
+            + socketMount
+            + ''-e GH_TOKEN="''${GH_VALKEY_OPERATOR_READONLY_TOKEN:-}"'';
           setup = claudeSetup;
         })
       ];

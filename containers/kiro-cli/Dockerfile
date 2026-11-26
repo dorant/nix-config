@@ -4,13 +4,13 @@
 # the nix-config flake (see home/modules/agents), so editing a rule does not
 # require an image rebuild and the same rules reach every agent.
 #
-# The binaries come from the extracted release tarball vendored at
-# kirocli-<version>/ next to this file. 2.28.0 is BUILD_HASH
-# <fill-from-2.28.0-release>, target
-# x86_64-unknown-linux-gnu (so this image is amd64-only).
+# The binary comes from the extracted release vendored at kirocli-<version>/
+# next to this file. 3.4.0 is BUILD_HASH 9de4a162187acf93f509d31cfad1cf55400b0b31,
+# target x86_64-unknown-linux-gnu (so this image is amd64-only). The release
+# is a single `kiro-cli` executable.
 #
 # Build:
-#   docker build -t kiro-cli:latest --build-arg KIRO_VERSION=2.28.0 \
+#   docker build -t kiro-cli:latest --build-arg KIRO_VERSION=3.4.0 \
 #     containers/kiro-cli/
 #
 # One-time volume setup (the image runs as uid 1000):
@@ -21,7 +21,7 @@
 
 FROM debian:bookworm-slim
 
-ARG KIRO_VERSION=2.28.0
+ARG KIRO_VERSION=3.4.0
 
 # A Debian base rather than a Nix-built image on purpose: an agent installs and
 # runs things that were not declared up front, which needs the FHS layout
@@ -118,8 +118,6 @@ ENV PATH="/home/user/.local/bin:/usr/local/go/bin:/home/user/go/bin:${PATH}"
 RUN useradd -m -u 1000 user
 
 COPY --chown=user:user kirocli-${KIRO_VERSION}/bin/kiro-cli /home/user/.local/bin/
-COPY --chown=user:user kirocli-${KIRO_VERSION}/bin/kiro-cli-chat /home/user/.local/bin/
-COPY --chown=user:user kirocli-${KIRO_VERSION}/bin/kiro-cli-term /home/user/.local/bin/
 
 # Mount points for the config the wrapper supplies, created up front so the
 # read-only mounts land on an existing path owned by the right user.
@@ -130,4 +128,8 @@ RUN mkdir -p /home/user/.kiro/steering /home/user/.kiro/skills /home/user/.kiro/
 USER user
 WORKDIR /home/user
 
-ENTRYPOINT ["kiro-cli", "--classic"]
+# --v3 selects the v3 engine explicitly. Without a flag, 3.x picks the engine
+# from stored settings and the session being resumed, and may ask the user to
+# choose. The classic (v1) engine does not run in 3.x. The wrappers append
+# `chat --agent default` after this.
+ENTRYPOINT ["kiro-cli", "--v3"]

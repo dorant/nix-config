@@ -362,6 +362,11 @@ non-root is not a boundary against your own files. The isolation comes from the
 mount list: only the current project is mounted, so `~/.ssh`, `~/.aws` and the
 rest of `$HOME` are absent.
 
+The repository's shared git directory is mounted read-only, with only its
+`worktrees/` subdirectory writable. From a normal clone or a linked worktree the
+agent can create a worktree at an existing ref, but cannot commit, stage, move a
+branch, fetch, or change hooks and config.
+
 That makes the Docker socket the thing to guard: anything holding it can start a
 privileged container that mounts `/`. Hence four commands with different grants:
 

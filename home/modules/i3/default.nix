@@ -270,10 +270,18 @@ in
       # The lock script locates lock.png and text.png relative to itself, so
       # the whole directory has to be installed together.
       "i3/i3lock-fancy-multimonitor".source = ./i3lock-fancy-multimonitor;
-
-      # pavucontrol is bound to $mod+p above and rewrites this file itself;
-      # the committed copy only seeds the window geometry on a fresh machine.
-      "pavucontrol.ini".source = ./pavucontrol.ini;
     };
+
+    # pavucontrol saves its window geometry by replacing this file, which turns
+    # a store symlink into a regular file that home-manager then refuses to
+    # overwrite. The committed copy is therefore installed only when no file
+    # exists, which seeds a fresh machine and leaves later edits alone. It runs
+    # after linkGeneration so a symlink left by an earlier generation has
+    # already been removed.
+    home.activation.seedPavucontrol = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
+      if [ ! -e "${config.xdg.configHome}/pavucontrol.ini" ]; then
+        run install -Dm644 ${./pavucontrol.ini} "${config.xdg.configHome}/pavucontrol.ini"
+      fi
+    '';
   };
 }
